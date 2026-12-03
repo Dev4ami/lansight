@@ -201,6 +201,12 @@ fn merge_with_history(
 
 #[tokio::main]
 async fn main() {
+    // Allow image builds to verify the executable without scanning the LAN.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        println!("lansight {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     let local_ip = match local_ip_address::local_ip() {
         Ok(ip) => ip.to_string(),
         Err(_) => "127.0.0.1".to_string(),

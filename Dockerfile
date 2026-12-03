@@ -5,16 +5,17 @@ FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /build
 
-# Cache dependencies separately for faster rebuilds
+# Build only the real application. Do not create a placeholder main/binary:
+# a cached placeholder exits successfully without ever starting the server.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs \
-    && cargo build --release --locked \
-    && rm -rf src target/release/lansight* target/release/deps/lansight*
-
-# Build the real binary
 COPY src ./src
-RUN cargo build --release --locked \
-    && strip target/release/lansight
+# Cache downloads, not application artifacts. Verify the resulting executable
+# without starting the LAN scanner; an empty placeholder must fail the build.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    cargo build --release --locked \
+    && strip target/release/lansight \
+    && target/release/lansight --version | grep -E '^lansight [0-9]+\.[0-9]+\.[0-9]+'
 
 # ---------- runtime ----------
 FROM debian:bookworm-slim

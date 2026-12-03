@@ -96,6 +96,10 @@ Image menyediakan `/healthz` yang mengembalikan `ok` tanpa login. Health check h
 memeriksa respons HTTP aplikasi; bukan bukti bahwa pemindaian LAN atau penulisan
 JSON berhasil. Periksa hasil scan dan pastikan tidak ada log `failed to save device DB`.
 
+Build image memverifikasi `lansight --version` sebelum image selesai dibuat. Perintah
+ini hanya mencetak versi, tanpa memindai jaringan atau membuka file data. Build
+tidak memakai binary sementara untuk cache dependensi.
+
 Konfigurasi ini mengikuti [Docker host networking](https://docs.docker.com/engine/network/drivers/host/)
 dan [Coolify Docker Compose / Raw deployment](https://coolify.io/docs/applications/builds/docker-compose).
 Docker Desktop di macOS/Windows bukan acuan untuk validasi ARP/ICMP: host networking
