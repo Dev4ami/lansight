@@ -17,6 +17,25 @@ Friendly LAN scanner & dashboard untuk home network. Tahu siapa saja yang lagi t
 
 > **Catatan ICMP:** tebakan OS via TTL & latensi ICMP butuh raw socket (`CAP_NET_RAW`). `docker-compose.yml` sudah set `cap_add: [NET_RAW]`. Tanpa privilege itu, app tetap jalan — otomatis fallback ke probe TCP-only (tanpa TTL/OS guess).
 
+## Penyimpanan data
+
+Proyek ini tidak menggunakan PostgreSQL, MySQL, SQLite, atau Redis. Riwayat perangkat,
+label, catatan, dan perubahan status online/offline disimpan sebagai JSON di
+`DATA_DIR/devices.json`. Default saat menjalankan binary lokal adalah `./data/devices.json`;
+di image Docker lokasi tersebut adalah `/data/devices.json`.
+
+Compose memasang direktori host `LANSIGHT_DATA_DIR` ke `/data`. Default `./data`
+tetap kompatibel dengan konfigurasi lama. Untuk Coolify, gunakan path host absolut
+yang tetap, misalnya `/data/lansight`, supaya lokasi data tidak bergantung pada
+direktori checkout. Jika sudah ada deployment, gunakan direktori data lamanya;
+mengubah path mount tidak otomatis memindahkan data.
+
+Jalankan **satu instance** untuk satu folder data; penyimpanan JSON ini tidak memakai
+locking antarproses. Restart/redeploy mempertahankan riwayat selama mount yang sama
+digunakan. Sesi login berada di memory dan akan hilang saat restart. Untuk backup,
+hentikan service sebentar, salin folder data, lalu jalankan kembali. Jangan hapus
+folder host tersebut jika riwayat masih diperlukan.
+
 ## Quick start (local)
 
 ```bash
@@ -36,40 +55,85 @@ LANSIGHT_PASSWORD=rahasia ./target/release/lansight
 ```
 
 - Tanpa `LANSIGHT_PASSWORD` (atau kosong) → auth **mati**, perilaku lama.
-- Dengan password di-set → semua route minta login. Buka `/` → redirect ke `/login`, isi password,
+- Dengan password di-set → dashboard dan API perangkat minta login. Buka `/` → redirect ke `/login`, isi password,
   dapat cookie sesi (HttpOnly, SameSite=Lax) yang berlaku 30 hari. Tombol **Keluar** di header buat logout.
 - Token sesi acak (bukan turunan password) dan disimpan di memory — **restart server = semua harus login ulang**.
 - `LANSIGHT_COOKIE_SECURE=1` → tambah atribut `Secure` ke cookie. Set ini kalau akses **hanya** lewat
   HTTPS/tunnel (kalau di-set tapi akses via http LAN polos, browser tidak akan simpan cookie → tidak bisa login).
 
 > ⚠️ Di LAN http polos, password login terkirim plaintext. Fitur ini lapisan tambahan — untuk expose
-> ke publik tetap taruh di balik HTTPS (Cloudflare Tunnel/Access di bawah).
+> ke publik tetap taruh di balik HTTPS (lihat Cloudflare Tunnel di bawah).
 
 ## Deploy ke Coolify
 
-1. Push repo ini ke GitHub.
-2. Di Coolify: **+ New Resource → Public Repository** (atau pakai GitHub App).
-3. Repository URL: `https://github.com/<user>/lansight`
-4. Branch: `main` · Build Pack: **Dockerfile**
-5. Port: **8080**
-6. ⚠️ **WAJIB**: Service settings → **Network Mode: `host`**
-   - Tanpa ini, container hanya bisa lihat jaringan Docker internal, bukan LAN host.
-7. Deploy.
+Target: **Docker Engine pada server Linux di LAN yang ingin dipindai**. Container
+memakai `network_mode: host`, sehingga port dashboard langsung menjadi port host
+dan tidak memakai mapping `ports:`. VPS di luar LAN tidak otomatis bisa memindai
+Wi-Fi rumah. Scanner saat ini mendeteksi satu subnet IPv4 `/24` dari IP lokal;
+server dengan VPN atau beberapa interface perlu dicek lewat log `Local IP` dan `Subnet`.
+
+1. Push repo ini, lalu buat Application dari repository di Coolify.
+2. Pilih build strategy/build pack **Docker Compose**, base directory `/`, dan
+   Compose location `/docker-compose.yml`. Compose membangun image lewat `Dockerfile`.
+3. Pilih **Raw (deploy file as-is)** di pengaturan Docker Compose agar konfigurasi
+   host network tetap digunakan. Jangan aktifkan **Connect to predefined network**.
+   Kosongkan Domains; aksesnya langsung lewat LAN atau tunnel di host.
+4. Isi Environment Variables berikut sebelum deploy:
+
+   | Variable | Nilai / fungsi |
+   |---|---|
+   | `PORT` | `28080`, atau port host lain yang kosong |
+   | `LANSIGHT_DATA_DIR` | `/data/lansight`, atau direktori data deployment lama |
+   | `LANSIGHT_PASSWORD` | Password privat untuk login; kosong berarti tanpa login |
+   | `LANSIGHT_COOKIE_SECURE` | `0` untuk HTTP LAN, `1` untuk akses hanya lewat HTTPS |
+
+   `DATA_DIR=/data` di dalam container sudah diatur oleh Compose. Pastikan direktori
+   host dapat ditulis oleh container dan tidak dipakai instance LANSight lain.
+5. Deploy, lalu buka `http://<server-ip>:28080` untuk akses LAN. Periksa log bahwa
+   subnet sesuai LAN yang dituju dan status container menjadi **healthy**.
+
+Image menyediakan `/healthz` yang mengembalikan `ok` tanpa login. Health check hanya
+memeriksa respons HTTP aplikasi; bukan bukti bahwa pemindaian LAN atau penulisan
+JSON berhasil. Periksa hasil scan dan pastikan tidak ada log `failed to save device DB`.
+
+Konfigurasi ini mengikuti [Docker host networking](https://docs.docker.com/engine/network/drivers/host/)
+dan [Coolify Docker Compose / Raw deployment](https://coolify.io/docs/applications/builds/docker-compose).
+Docker Desktop di macOS/Windows bukan acuan untuk validasi ARP/ICMP: host networking
+Desktop hanya mendukung TCP/UDP, berbeda dari Docker Engine Linux.
+
+### Alternatif: Docker Compose langsung
+
+Di server Linux, salin contoh konfigurasi untuk deployment baru:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` sesuai kebutuhan, lalu jalankan:
+
+```bash
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 lansight
+curl --fail http://127.0.0.1:28080/healthz
+```
+
+Sesuaikan port pada URL bila `PORT` diubah. `.env.example` memakai cookie HTTP (`0`)
+untuk akses LAN; bila variabel itu tidak diisi, Compose tetap memakai default HTTPS (`1`).
+Jangan menimpa `.env` deployment yang sudah berjalan. File `.env` dan data lokal
+diabaikan Git serta dikeluarkan dari Docker build context.
 
 ### Akses dari luar rumah (Cloudflare Tunnel)
 
-Setelah jalan di Coolify (port 8080), tunnel via `cloudflared`:
+Jalankan `cloudflared` di host Linux yang sama (atau container dengan host network),
+arahkan origin tunnel ke `http://127.0.0.1:28080`, dan set
+`LANSIGHT_COOKIE_SECURE=1` serta `LANSIGHT_PASSWORD` sebelum memakai URL HTTPS.
+Di container bridge terpisah, `localhost` menunjuk container tunnel sendiri.
 
-```bash
-cloudflared tunnel create lansight
-cloudflared tunnel route dns lansight lansight.domainmu.com
-# config.yml:
-#   ingress:
-#     - hostname: lansight.domainmu.com
-#       service: http://localhost:8080
-```
-
-⚠️ **Pakai auth sebelum expose ke publik.** Minimal set `LANSIGHT_PASSWORD` (lihat [Login password](#login-password-opsional)), idealnya tambah **Cloudflare Access policy** (email OTP / Google login) juga. Tanpa auth, siapapun yang tahu URL bisa lihat semua device di rumah Anda.
+⚠️ **Pakai auth sebelum expose ke publik.** Tanpa auth, siapa pun yang tahu URL bisa
+melihat perangkat di jaringan Anda. Karena aplikasi bind ke semua interface host,
+batasi akses langsung ke port 28080 lewat firewall bila akses ditujukan hanya melalui tunnel.
 
 ## Catatan tentang MAC address
 
@@ -80,8 +144,11 @@ cloudflared tunnel route dns lansight lansight.domainmu.com
 
 | Gejala | Sebab | Solusi |
 |---|---|---|
-| Tidak ada device terdeteksi | Container bukan host network | Set Network Mode: host di Coolify |
+| Tidak ada device terdeteksi | Network/subnet tidak sesuai | Gunakan Raw Compose dengan host network; cek `Local IP` dan `Subnet` di log |
 | MAC selalu kosong | Tidak akses ke ARP cache | Pastikan host network mode aktif |
+| Login berulang saat akses HTTP | Cookie `Secure` aktif | Set `LANSIGHT_COOKIE_SECURE=0` untuk HTTP LAN |
+| Riwayat hilang setelah redeploy | Mount data berubah / tidak persisten | Pakai direktori host yang sama pada `LANSIGHT_DATA_DIR` |
+| Container gagal bind | Port host sudah dipakai | Set `PORT` ke port kosong; host network tidak memakai port mapping |
 | Vendor `Randomized MAC` | MAC privacy aktif di device (normal di iOS/Android modern) | Tidak ada — disengaja oleh OS device |
 | Scan stuck di "scanning" | Network bermasalah / firewall block | Cek server bisa ping ke device LAN |
 

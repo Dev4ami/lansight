@@ -326,6 +326,8 @@ async fn main() {
         ));
 
     let public = Router::new()
+        // Liveness only: do not expose scan results or require a login cookie.
+        .route("/healthz", get(|| async { "ok\n" }))
         .route("/login", get(login_page).post(login_submit))
         .route("/logout", post(logout))
         .route("/favicon.svg", get(favicon))

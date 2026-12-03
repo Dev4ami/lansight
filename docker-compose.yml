@@ -9,19 +9,26 @@ services:
     cap_add:
       - NET_RAW
     environment:
-      - PORT=${PORT:-28080}
-      - DATA_DIR=/data
+      PORT: ${PORT:-28080}
+      DATA_DIR: /data
       # Require a login password before the dashboard is shown. Unset = no auth.
       # Set the actual value as LANSIGHT_PASSWORD in the Coolify env (keeps it out of git).
-      - LANSIGHT_PASSWORD=${LANSIGHT_PASSWORD}
+      LANSIGHT_PASSWORD: ${LANSIGHT_PASSWORD:-}
       # Add the `Secure` cookie flag ONLY when serving via HTTPS/tunnel.
       # Leave OFF for plain http host-net access, or the browser drops the cookie -> login loop.
-      # Enabled: this deploy is fronted by Cloudflare (HTTPS), so Secure is safe.
-      - LANSIGHT_COOKIE_SECURE=${LANSIGHT_COOKIE_SECURE:-1}
+      # Keep the HTTPS default; explicitly set 0 for direct HTTP LAN access.
+      LANSIGHT_COOKIE_SECURE: ${LANSIGHT_COOKIE_SECURE:-1}
     volumes:
-      - ./data:/data
+      # In Coolify, set an absolute stable host path, e.g. /data/lansight.
+      # The local default preserves the original ./data storage location.
+      - ${LANSIGHT_DATA_DIR:-./data}:/data
     labels:
-      # Tell Coolify not to attach Traefik proxy — we use host network directly.
+      # Use Coolify Raw Compose with no domain; access via LAN or a host tunnel.
       - "coolify.managed=true"
-      - "coolify.proxy.disabled=true"
+      - "traefik.enable=false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # No `ports:` mapping needed — host network mode binds directly to host.
